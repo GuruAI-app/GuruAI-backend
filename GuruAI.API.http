@@ -1,0 +1,6 @@
+@GuruAI.API_HostAddress = http://localhost:5043
+
+GET {{GuruAI.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
