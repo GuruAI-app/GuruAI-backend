@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using GuruAI.BookParser.Models;
 using UglyToad.PdfPig;
@@ -67,6 +68,80 @@ public sealed class PdfBookParser : IPdfBookParser
         return Task.FromResult(seed);
     }
 
+    public Task<BookSeed> ParseChapterByPageRangeAsync(string pdfPath, int startPage, int endPage, int chapterNumber = 1, CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(pdfPath))
+        {
+            throw new FileNotFoundException("PDF file tidak ditemukan.", pdfPath);
+        }
+
+        using var document = PdfDocument.Open(pdfPath);
+        var totalPages = document.NumberOfPages;
+        var clampedStart = Math.Max(1, startPage);
+        var clampedEnd = Math.Min(totalPages, endPage);
+
+        Console.WriteLine($"[PageRange] Membaca halaman {clampedStart} s/d {clampedEnd} (total halaman PDF: {totalPages})");
+
+        var pages = Enumerable.Range(clampedStart, clampedEnd - clampedStart + 1)
+            .Select(pageNum => document.GetPage(pageNum))
+            .Select(page => new PageContent(page.Number, page.Text ?? string.Empty))
+            .ToList();
+
+        var chapterLines = pages
+            .SelectMany(page => page.Lines.Select(line => new PageLine(line, page.PageNumber)))
+            .Where(line => !string.IsNullOrWhiteSpace(line.Text))
+            .ToList();
+
+        if (!chapterLines.Any())
+        {
+            throw new InvalidOperationException($"Tidak ada konten yang ditemukan pada halaman {clampedStart}-{clampedEnd}.");
+        }
+
+        var seed = new BookSeed
+        {
+            Title = ExtractChapterTitleFromRange(chapterLines, chapterNumber),
+            Description = string.Empty,
+            OrderNumber = chapterNumber,
+            EstimatedHours = 16,
+            CoverImage = string.Empty,
+            Sections = ParseSections(chapterLines)
+        };
+
+        return Task.FromResult(seed);
+    }
+
+    private static string ExtractChapterTitleFromRange(List<PageLine> lines, int chapterNumber)
+    {
+        // Coba cari heading "BAB X" atau "Bab X"
+        var pattern = $@"\bBAB\s*{chapterNumber}\b|\bBab\s*{chapterNumber}\b";
+        var chapterHeading = lines.FirstOrDefault(line => Regex.IsMatch(line.Text, pattern, RegexOptions.IgnoreCase));
+        if (chapterHeading != null)
+        {
+            var headingText = NormalizeText(chapterHeading.Text);
+            var titleText = Regex.Replace(headingText, $@"\bBAB\s*{chapterNumber}\b", string.Empty, RegexOptions.IgnoreCase).Trim();
+            titleText = Regex.Replace(titleText, @"^\d+\s*", string.Empty).Trim();
+            titleText = Regex.Replace(titleText, @"\bPanduan Khusus\b.*", string.Empty, RegexOptions.IgnoreCase).Trim();
+
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && !TryGetSectionHeading(titleText, out _)
+                && !Regex.IsMatch(titleText, @"^(Daftar|Gambar|Tabel|ix)", RegexOptions.IgnoreCase))
+            {
+                return NormalizeHeading(titleText);
+            }
+
+            var nextLine = lines.SkipWhile(line => line != chapterHeading).Skip(1).FirstOrDefault();
+            titleText = NormalizeText(nextLine?.Text ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && !TryGetSectionHeading(titleText, out _)
+                && !Regex.IsMatch(titleText, @"^(Daftar|Gambar|Tabel|ix)", RegexOptions.IgnoreCase))
+            {
+                return NormalizeHeading(titleText);
+            }
+        }
+
+        return $"BAB {chapterNumber}";
+    }
+
     private static List<SectionSeed> ParseSections(List<PageLine> lines)
     {
         var sections = new List<SectionSeed>();
@@ -111,14 +186,18 @@ public sealed class PdfBookParser : IPdfBookParser
                 return;
             }
 
-            AddContent(new ContentSeed
+            foreach (var paragraph in SplitTextIntoParagraphs(text))
             {
-                Title = string.Empty,
-                ContentType = ContentType.Paragraph,
-                Body = text,
-                StartPage = pageLine.PageNumber,
-                EndPage = pageLine.PageNumber
-            });
+                AddContent(new ContentSeed
+                {
+                    Title = string.Empty,
+                    ContentType = ContentType.Paragraph,
+                    Body = paragraph,
+                    StartPage = pageLine.PageNumber,
+                    EndPage = pageLine.PageNumber
+                });
+            }
+
             paragraphLines.Clear();
         }
 
@@ -250,9 +329,14 @@ public sealed class PdfBookParser : IPdfBookParser
 
     private static bool TryGetSectionHeading(string text, out string sectionTitle)
     {
+        var normalizedText = NormalizeText(text);
+        var candidate = NormalizeHeading(normalizedText);
+
         foreach (var key in SectionTypeMap.Keys)
         {
-            if (string.Equals(text.Trim(), key, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(candidate, key, StringComparison.OrdinalIgnoreCase)
+                || candidate.StartsWith(key + " ", StringComparison.OrdinalIgnoreCase)
+                || Regex.IsMatch(candidate, $"\b{Regex.Escape(key)}\b", RegexOptions.IgnoreCase))
             {
                 sectionTitle = key;
                 return true;
@@ -263,6 +347,95 @@ public sealed class PdfBookParser : IPdfBookParser
         return false;
     }
 
+    private static string NormalizeHeading(string text)
+    {
+        var normalized = text.Trim();
+        normalized = Regex.Replace(normalized, "^[A-Z]\\.\\s*", string.Empty, RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, "^\\d+[\\.\\)]\\s*", string.Empty);
+        normalized = Regex.Replace(normalized, "^\\([A-Z]\\)\\s*", string.Empty, RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, @"\bBAB\b.*", string.Empty, RegexOptions.IgnoreCase);
+        return normalized.Trim();
+    }
+
+    private static string NormalizeRawText(string text)
+    {
+        var normalized = text.Replace("\r", " ").Replace("\n", " ");
+        normalized = Regex.Replace(normalized, @"([0-9])(?=[A-Za-z])", "$1 ");
+        normalized = Regex.Replace(normalized, @"([A-Za-z])(?=[0-9])", "$1 ");
+        normalized = Regex.Replace(normalized, @"(?<=[a-z])(?=[A-Z])", " ");
+        normalized = Regex.Replace(normalized, @"([A-Z])\.(?=[A-Z])", "$1. ");
+        normalized = Regex.Replace(normalized, @"\s+", " ");
+        return normalized.Trim();
+    }
+
+    private static IReadOnlyList<string> SplitRawTextIntoLines(string rawText)
+    {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return Array.Empty<string>();
+        }
+
+        var normalized = NormalizeRawText(rawText);
+        var parts = Regex.Split(normalized, @"(?=(?:\bA\.?\s*Pendahuluan\b|\bB\.?\s*Keterkaitan Materi\b|\bC\.?\s*Konsep dan Keterampilan Prasyarat\b|\bD\.?\s*Kerangka Pembelajaran\b|\bE\.?\s*Apersepsi\b|\bF\.?\s*Formatif Awal\b|\bPeta Materi\b|\bTujuan Pembelajaran\b|\bAlokasi Waktu Pembelajaran\b|\bPanduan Khusus\b|\bBAB\b|\bBab\b|\bDaftar Isi\b|\bDaftar Gambar\b|\bDaftar Tabel\b|\bKata Pengantar\b|\bPrakata\b))");
+        return parts
+            .Select(part => NormalizeText(part))
+            .Where(part => !string.IsNullOrWhiteSpace(part))
+            .ToList();
+    }
+
+    private static IEnumerable<string> SplitTextIntoParagraphs(string text)
+    {
+        var normalized = NormalizeText(text);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return Array.Empty<string>();
+        }
+
+        var sentences = Regex.Split(normalized, @"(?<=[.!?;:])\s+")
+            .Select(NormalizeText)
+            .Where(part => part.Length > 0)
+            .ToList();
+
+        if (sentences.Count > 1)
+        {
+            return sentences;
+        }
+
+        if (normalized.Length <= 320)
+        {
+            return new[] { normalized };
+        }
+
+        var chunks = new List<string>();
+        var currentChunk = new StringBuilder();
+        foreach (var word in normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (currentChunk.Length > 0 && currentChunk.Length + word.Length + 1 > 320)
+            {
+                var chunk = currentChunk.ToString().Trim();
+                if (chunk.Length > 0)
+                {
+                    chunks.Add(chunk);
+                }
+                currentChunk.Clear();
+            }
+
+            if (currentChunk.Length > 0)
+            {
+                currentChunk.Append(' ');
+            }
+
+            currentChunk.Append(word);
+        }
+
+        if (currentChunk.Length > 0)
+        {
+            chunks.Add(currentChunk.ToString().Trim());
+        }
+
+        return chunks.Where(chunk => chunk.Length > 0).ToList();
+    }
+
     private static SectionType GetSectionType(string title)
         => SectionTypeMap.TryGetValue(title.Trim(), out var type) ? type : SectionType.Other;
 
@@ -271,15 +444,29 @@ public sealed class PdfBookParser : IPdfBookParser
         var chapterHeading = lines.FirstOrDefault(line => Regex.IsMatch(line.Text, @"\bBAB\s*1\b|\bBAB\s*I\b", RegexOptions.IgnoreCase));
         if (chapterHeading != null)
         {
-            var nextLine = lines.SkipWhile(line => line != chapterHeading).Skip(1).FirstOrDefault();
-            if (nextLine != null && !TryGetSectionHeading(NormalizeText(nextLine.Text), out _))
+            var headingText = NormalizeText(chapterHeading.Text);
+            var titleText = Regex.Replace(headingText, @"\bBAB\s*(?:1|I)\b", string.Empty, RegexOptions.IgnoreCase).Trim();
+            titleText = Regex.Replace(titleText, @"^\d+\s*", string.Empty).Trim();
+            titleText = Regex.Replace(titleText, @"\bPanduan Khusus\b.*", string.Empty, RegexOptions.IgnoreCase).Trim();
+
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && !TryGetSectionHeading(titleText, out _)
+                && !Regex.IsMatch(titleText, @"^(Daftar|Gambar|Tabel|ix)", RegexOptions.IgnoreCase))
             {
-                return NormalizeText(nextLine.Text);
+                return NormalizeHeading(titleText);
+            }
+
+            var nextLine = lines.SkipWhile(line => line != chapterHeading).Skip(1).FirstOrDefault();
+            titleText = NormalizeText(nextLine?.Text ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(titleText)
+                && !TryGetSectionHeading(titleText, out _)
+                && !Regex.IsMatch(titleText, @"^(Daftar|Gambar|Tabel|ix)", RegexOptions.IgnoreCase))
+            {
+                return NormalizeHeading(titleText);
             }
         }
 
-        var fallback = lines.FirstOrDefault(line => Regex.IsMatch(line.Text, @"\bBAB\s*1\b|\bBAB\s*I\b", RegexOptions.IgnoreCase));
-        return fallback != null ? NormalizeText(fallback.Text) : "BAB 1";
+        return "BAB 1";
     }
 
     private static bool TryParseListLine(string text, out string itemText, out ContentType listType)
@@ -365,17 +552,33 @@ public sealed class PdfBookParser : IPdfBookParser
 
     private static List<PageContent> SelectChapterPages(List<PageContent> pages, int chapterNumber)
     {
-        var startPage = pages.FirstOrDefault(page => Regex.IsMatch(page.RawText, $"\\bBAB\\s*{chapterNumber}\\b|\\bBAB\\s*{ToRoman(chapterNumber)}\\b", RegexOptions.IgnoreCase))?.PageNumber;
-        if (startPage == null)
+        var chapterPattern = $"\\bBAB\\s*{chapterNumber}\\b|\\bBAB\\s*{ToRoman(chapterNumber)}\\b";
+        var candidates = pages.Where(page => Regex.IsMatch(page.RawText, chapterPattern, RegexOptions.IgnoreCase)).ToList();
+        if (!candidates.Any())
         {
             throw new InvalidOperationException($"Tidak dapat menemukan awal bab {chapterNumber}.");
         }
 
-        var endPage = pages.SkipWhile(page => page.PageNumber < startPage)
-            .Skip(1)
-            .FirstOrDefault(page => Regex.IsMatch(page.RawText, "\\bBAB\\s+\\d+\\b|\\bBAB\\s+[IVXLC]+\\b", RegexOptions.IgnoreCase))?.PageNumber;
+        var startPage = candidates.FirstOrDefault(page => !IsNavigationPage(page))?.PageNumber
+            ?? candidates.First().PageNumber;
+
+        var endPage = pages.SkipWhile(page => page.PageNumber <= startPage)
+            .FirstOrDefault(page => Regex.IsMatch(page.RawText, $"\\bBAB\\s*{chapterNumber + 1}\\b|\\bBAB\\s*{ToRoman(chapterNumber + 1)}\\b", RegexOptions.IgnoreCase))?.PageNumber;
 
         return pages.Where(page => page.PageNumber >= startPage && (endPage == null || page.PageNumber < endPage)).ToList();
+    }
+
+    private static bool IsNavigationPage(PageContent page)
+    {
+        var lowerText = page.RawText.ToLowerInvariant();
+        return lowerText.Contains("daftar isi")
+            || lowerText.Contains("daftar gambar")
+            || lowerText.Contains("daftar tabel")
+            || lowerText.Contains("kata pengantar")
+            || lowerText.Contains("prakata")
+            || lowerText.Contains("glosarium")
+            || lowerText.Contains("daftar pustaka")
+            || lowerText.Contains("indeks");
     }
 
     private static string ToRoman(int number)
@@ -420,7 +623,7 @@ public sealed class PdfBookParser : IPdfBookParser
 
         public int PageNumber { get; }
         public string RawText { get; }
-        public IReadOnlyList<string> Lines => RawText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        public IReadOnlyList<string> Lines => SplitRawTextIntoLines(RawText);
     }
 
     private sealed class PageLine

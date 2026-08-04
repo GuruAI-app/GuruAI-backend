@@ -21,4 +21,10 @@
     <Compile Remove="BookParser\**\*.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Update="Seed\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>

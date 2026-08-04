@@ -39,13 +39,14 @@ public sealed class SeedImporter : ISeedImporter
         var existingChapter = await _dbContext.Chapters
             .Include(c => c.Sections)
             .ThenInclude(s => s.Contents)
-            .FirstOrDefaultAsync(c => c.Title == chapterDto.Title, cancellationToken)
+            .FirstOrDefaultAsync(c => c.OrderNumber == chapterDto.OrderNumber || c.Title == chapterDto.Title, cancellationToken)
             .ConfigureAwait(false);
 
         if (existingChapter != null)
         {
-            var existingContentCount = existingChapter.Sections.Sum(s => s.Contents.Count);
-            return new SeedImportResult(existingChapter.Id, existingChapter.Sections.Count, existingContentCount);
+            // Hapus chapter lama beserta sections dan contents (cascade)
+            _dbContext.Chapters.Remove(existingChapter);
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
         var chapter = new Chapter
@@ -89,6 +90,7 @@ public sealed class SeedImporter : ISeedImporter
 
         var contentCount = chapter.Sections.Sum(s => s.Contents.Count);
         return new SeedImportResult(chapter.Id, chapter.Sections.Count, contentCount);
+
     }
 
     private static SectionType ParseSectionType(string value)
