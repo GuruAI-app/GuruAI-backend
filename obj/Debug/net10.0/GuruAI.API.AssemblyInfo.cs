@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("GuruAI.API")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+107e9fb6c9480add121dc26b89269d11eec6ccd5")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0ae41c497d122a09d639bd3f74833634efdaa7b4")]
 [assembly: System.Reflection.AssemblyProductAttribute("GuruAI.API")]
 [assembly: System.Reflection.AssemblyTitleAttribute("GuruAI.API")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
