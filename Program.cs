@@ -152,6 +152,10 @@ app.MapGet("/weatherforecast", () =>
 })
 .WithName("GetWeatherForecast");
 
+// Health check endpoint (dipakai Docker HEALTHCHECK / load balancer / uptime monitor)
+app.MapGet("/health", () => Results.Ok(new { status = "ok", time = DateTime.UtcNow }))
+.WithName("HealthCheck");
+
 app.MapPost("/import/seed", async (ISeedImporter seedImporter) =>
 {
     var seedFilePath = Path.Combine(Directory.GetCurrentDirectory(), "Seed", "bab1.json");

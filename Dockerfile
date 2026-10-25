@@ -22,7 +22,12 @@ RUN dotnet publish GuruAI.API.csproj -c Release -o /app/publish /p:UseAppHost=fa
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# NuGet package Pgvector butuh native lib dll; cukup salin hasil publish
+# curl dipakai untuk HEALTHCHECK (image default tidak menyertakannya)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy seluruh source (bin/obj/publish dibuang oleh .dockerignore)
 COPY --from=build /app/publish .
 
 # Default port di dalam container
@@ -32,7 +37,7 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 EXPOSE 5000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=5 \
-  CMD sh -c 'exec 3<>/dev/tcp/127.0.0.1/5000 && printf "GET /chapters HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q 200'
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
+  CMD curl -fsS http://127.0.0.1:5000/health >/dev/null || exit 1
 
 ENTRYPOINT ["dotnet", "GuruAI.API.dll"]
