@@ -1,0 +1,33 @@
+# Build artifacts
+bin/
+obj/
+publish/
+Publish/
+[Bb]uild/
+[Bb]in/
+[Oo]bj/
+
+# IDE / local
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+
+# Logs & temp
+*.log
+*.tmp
+artifacts/
+
+# Konfigurasi lokal berisi secret (API key, password) — jangan di-commit
+appsettings.Development.json
+appsettings.Local.json
+.env
+
+# EF Core / tooling
+*.nuget.dgspec.json
+
+# OS
+.DS_Store
+Thumbs.db
