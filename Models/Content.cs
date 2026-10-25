@@ -1,4 +1,5 @@
 using GuruAI.API.Enums;
+using Pgvector;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
@@ -21,5 +22,7 @@ public class Content
     public Section Section { get; set; } = null!;
     public int StartPage { get; set; }
 
-public int EndPage { get; set; }
+    public int EndPage { get; set; }
+
+    public Vector? Embedding { get; set; }
 }

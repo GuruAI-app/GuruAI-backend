@@ -1,0 +1,28 @@
+# Build artifacts — jangan ikut masuk ke context image
+bin/
+obj/
+publish/
+Publish/
+**/bin/
+**/obj/
+
+# IDE / local
+.vs/
+.idea/
+*.user
+*.suo
+
+# Dokumen besar & file lokal
+*.pdf
+KKA_BG_KLS_7.pdf
+Dockerfile
+docker-compose.yml
+docker-compose*.yml
+README.md
+GuruAI.API.http
+appsettings.Development.json
+
+# Git
+.git/
+.gitignore
+.github/
